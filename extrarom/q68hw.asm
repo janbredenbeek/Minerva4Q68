@@ -22,6 +22,14 @@
 ; 
 ; Changelog:
 ;
+; 20261229 JB (v1.83, test)
+;
+;   Updated SER driver with code from Steve Jennen to v1.13
+;
+; 20261225 JB (v1.82, test)
+;
+;   Included new SD card driver v1.11 from Mark Swift
+;
 ; 20260821 JB (v1.81, release)
 ;
 ;   Changed DISP_MODE to suit new MT.DMODE parameter ('NEW bug' fix).
@@ -132,7 +140,7 @@
         xref    disp_mode,scr_base,scr_llen,scr_xlim,scr_ylim
         xref    free_fmem,alfm,ser_init,rom_end
 
-version	setstr	1.81
+version	setstr	1.83
 
 DEBUG    equ     0               ; set to 1 to display variables and result code
 EXDEBUG  equ     0               ; set to 1 for exception debugging
@@ -193,7 +201,7 @@ romh:
         dc.l	$4afb0001       ; ROM marker
         dc.w	procs-romh
         dc.w	rom_init-romh
-        string$	{'Q68 extension ROM v[version]  JB 2026',10}
+        string$	{'Q68 extension ROM v[version]  JB 2027',10}
         ds.w     0
 
         section config
@@ -251,11 +259,11 @@ rom_init
         move.b  #CPU,sys_ptyp(a0)
         move.b  q68_mach,d0     ; get machine id
         move.b  mach_tb(pc,d0.w),sys_mtyp(a0) ; set MACHINE variable
-        move.l	sv_chtop(a0),a4	; base of extended sysvars
+        move.l  sv_chtop(a0),a4	; base of extended sysvars
         assert  sx_mdv,$b0      ; DEBUG
-        lea	sx_mdv(a4),a0   ; linkage block of MDV driver         
+        lea     sx_mdv(a4),a0   ; linkage block of MDV driver         
         moveq   #mt.rdd,d0
-        trap	#1              ; unlink MDV driver
+        trap    #1              ; unlink MDV driver
         
         GENIF   EXDEBUG = 1
         xref    extrap
@@ -278,7 +286,7 @@ rom_init
         move.l  (sp),a0           ; channel ID (should be 0)        
         lea     rom_end(pc),a3    ; end of our code
 
-        GENIF   DV3_DRVR = 0      ; if QL style ROM format driver
+        GENIF   NEW_SD_DRVR = 0   ; if QL style ROM format driver
         cmpi.l  #$4afb0001,(a3)   ; is there another extension ROM after us?
         bne.s   bye               ; no, exit
         lea     8(a3),a1          ; ROM name
@@ -295,13 +303,8 @@ in_nobas
         jsr     (a3,d0.w)         ; else, call it
         ENDGEN
         
-        GENIF   DV3_DRVR <> 0     ; if DV3 style driver
-        lea     22(a3),a1         ; offset to driver signon msg
-        adda.w  (a1),a1
-        move.w  ut.mtext,a2
-        jsr     (a2)              ; print signon
-        add.l   (a3),a3           ; point to init routine
-        jsr     (a3)              ; call it
+        GENIF   NEW_SD_DRVR <> 0  ; if new SD driver
+        jsr     (a3)              ; just call it
         ENDGEN
 bye     
         movem.l (sp)+,a0/a3       ; restore registers

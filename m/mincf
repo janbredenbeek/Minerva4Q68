@@ -56,8 +56,8 @@ Q68_M33_FAST    equ     0   ; store cs_xxx16 routines in fast memory
 
 SDEBUG equ 	0
 
-* Use old QL-ROM style SD card driver or new DV3-style driver
-DV3_DRVR    equ 0           ; not ready yet...
+* Use old QL-ROM style SD card driver or new driver from Mark Swift
+NEW_SD_DRVR     equ 1
 
  ENDGEN
 

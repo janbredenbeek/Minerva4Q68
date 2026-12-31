@@ -27,10 +27,12 @@
 * 20251123 JB  v1.10    Implemented second SER port (QIMSI Gold only)
 * 20251123 JB  v1.11    CONFIG block added
 * 20260119 JB  v1.12    basic I/O functions now handled separately from io.serio
+* 20261226 SJ           speed up io.fstrg and fs.load on SER2 without flow control
+* 20261228 JB  v1.13    disable tx/rx interrupt when there is no queue
 
         xdef    qcf_txb1,qcf_rxb1,qcf_txb2,qcf_rxb2,qcf_ser2,qcf_smem
 
-version setstr  1.12
+version setstr  1.13
 
         include 'm_inc_assert'
         include 'm_mincf'
@@ -687,8 +689,12 @@ io_tab  dc.w    pend-io_tab     ; io.pend
         dc.w    io_rest-io_tab  ; BP
         dc.w    sstrg-io_tab    ; io.sstrg
 
-fstrg   andi.l  #$ffff,d2       ; clear msw for io.fstrg
-fstrg_2 move.l  d2,d4           ; total bytes to handle
+fstrg   andi.l  #$7fff,d2       ; clear msw for io.fstrg
+fstrg_2 bra.s   rx_block        ; check for raw input from SER2
+
+; fetch string a byte at a time for other ports or with flow control
+
+rx_old  move.l  d2,d4           ; total bytes to handle
         move.l  d1,d5           ; bytes received so far
         bra.s   fstr_lp
 fstr_nxt
@@ -704,7 +710,7 @@ fstr_end
         move.l  d5,d1           ; update d1 on exit
         rts
 
-sstrg   andi.l  #$ffff,d2
+sstrg   andi.l  #$7fff,d2
 sstrg_2 tst.b   ser_dir(a0)     ; is channel opened for transmit?
         bgt     err_ro          ; no, return 'read only'
         move.l  d2,d4           ; total bytes to send
@@ -743,6 +749,80 @@ sstr_end
         move.l  d5,d1           ; update d1 on exit
         rts
 
+; fetch string from SER2 (QIMSI Gold USB)
+; D1 = bytes received so far, D2 = total bytes required.
+; On re-entry A1 already points to the next byte to be filled.
+
+rx_block
+        cmp.l   d2,d1           ; got all bytes?
+        bcc.s   rx_ok           ; yes, leave any pending byte alone
+        tst.b   ser_dir(a0)     ; transmit only?
+        beq     rx_old          ; let fbyte return EOF
+        cmpi.l  #$1c228,sp_iobas(a3) ; USB port? (SER_USE may change its name)
+        bne     rx_old          ; no, use fbyte as before
+        tst.b   sp_flow(a3)     ; any flow control?
+        bne     rx_old          ; yes, leave DLE handling to fbyte
+        move.l  d2,d4
+        sub.l   d1,d4           ; bytes still to get
+        move.l  sp_rxq(a3),d0   ; do we have a receive queue?
+        beq.s   rx_direct       ; no, do direct I/O
+
+; fetch string from receive queue
+; The interrupt routine may put more bytes in the queue at any time.
+; Check q_nextin afresh and give back each byte as soon as it is taken.
+
+        move.l  d0,a2           ; address of queue header
+        move.l  q_nxtout(a2),a4 ; next byte to take from queue
+        move.l  q_end(a2),d5    ; first address past end of queue
+rx_ring
+        cmpa.l  q_nextin(a2),a4 ; queue empty?
+        beq.s   rx_empty        ; yes, check for EOF
+        move.b  (a4)+,(a1)+     ; get next byte
+        cmpa.l  d5,a4           ; end of queue?
+        bne.s   rx_store
+        lea     q_queue(a2),a4  ; yes, back to start of data
+rx_store
+        move.l  a4,q_nxtout(a2) ; make room for interrupt routine
+        subq.l  #1,d4
+        bne.s   rx_ring         ; more to get
+rx_done
+        move.l  d2,d1           ; all bytes received
+rx_ok   moveq   #0,d0           ; OK
+        rts
+
+rx_empty
+        tst.b   (a2)            ; EOF flag set? (as in io.qout)
+        bpl.s   rx_wait         ; no, just empty
+        moveq   #err.ef,d0
+        bra.s   rx_count
+
+; fetch string using direct I/O
+; io.pend may have taken the first byte out of the FIFO already.
+
+rx_direct
+        tst.b   pend_flg(a3)    ; anything pending?
+        beq.s   rx_port         ; no, go straight to hardware
+        move.b  pend_byt(a3),(a1)+ ; take the saved byte first
+        sf      pend_flg(a3)    ; no longer pending
+        subq.l  #1,d4
+        beq.s   rx_done         ; only wanted one byte
+rx_port move.l  sp_iobas(a3),a4 ; base of UART registers
+        moveq   #q68..rxmpty,d0 ; receive FIFO empty bit
+rx_loop btst    d0,(a4)         ; FIFO empty?
+        bne.s   rx_wait         ; yes, return without waiting
+        move.b  uart_rxdata-uart_status(a4),(a1)+ ; get next byte
+        subq.l  #1,d4
+        bne.s   rx_loop         ; more to get
+        bra.s   rx_done
+
+; include bytes received on previous calls in the count returned in D1
+
+rx_wait moveq   #err.nc,d0      ; not complete
+rx_count
+        move.l  d2,d1           ; total requested
+        sub.l   d4,d1           ; less those still to get
+        tst.l   d0              ; set CCR according to error
+        rts
 
 ; check for pending input
 
@@ -880,7 +960,7 @@ ser_xint:
         move.l  a3,-(sp)                ; save A3 (the queue routines smash it!)
         move.l  sp_iobas(a3),a4
         tst.b   rxint_en(a3)            ; rx interrupt enabled?
-        beq     txser                   ; no; don't get anything (even XON/XOFF)
+        beq     no_rxint                ; no; don't get anything (even XON/XOFF)
         moveq   #q68.rxand,d2
         and.b   (a4),d2                 ; receive buffer empty?
         bne.s   rx_chk_q                ; yes, nothing to fetch
@@ -890,7 +970,7 @@ rx_chk_q
         tst.b   sp_flow(a3)             ; flow control enabled?
         bne.s   chk_flow                ; yes, check flow control
         move.l  a2,d0                   ; do we have a rx queue?
-        beq     txser                   ; no queue, skip this
+        beq     no_rxint                ; no queue, skip this
         tst.b   d2                      ; got any data?
         bne     txser                   ; no, try sending something
 
@@ -899,7 +979,7 @@ ser_x_l1
         move.w  io.qin,a3
         jsr     (a3)                    ; store in queue
         btst    #q68..rxmpty,(a4)       ; rx fifo has still bytes waiting?
-        bne.s   txser                   ; no
+        bne     txser                   ; no
         move.b  uart_rxdata-uart_status(a4),d1 ; get next byte
         bra     ser_x_l1
         
@@ -954,6 +1034,10 @@ send_x
         seq     rxhold(a3)              ; yes, set flag
         bra     ser_x_l2                ; loop back
 
+no_rxint
+        bclr    #q68..rxstat,(a4)       ; v1.13: ensure rx interrupt is cleared
+        bra.s   txser
+
 * Serial transmit
 
 txser_s                                 ; entry point from scheduler task
@@ -962,7 +1046,7 @@ txser_s                                 ; entry point from scheduler task
 txser
         move.l  (sp),a3
         tst.b   txint_en(a3)            ; tx interrupt enabled?
-        beq.s   tx_end                  ; no, exit
+        beq.s   nomore                  ; no, exit (v1.13: and clear it)
         tst.b   txhold(a3)              ; are we allowed to send?
         bne.s   nomore                  ; no
         move.l  sp_txq(a3),d0           ; get queue

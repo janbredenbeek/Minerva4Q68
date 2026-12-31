@@ -1,6 +1,6 @@
 100 Min4Q68_dev$=DATAD$
 110 QMake_out$="ram8_"
-120 dv3_driver$="wl_minv.dv3"
+120 dv3_driver$="wl_Q68SD_bin"
 130 :
 140 DEFine PROCedure make_minerva(v$)
 141   lang$=""

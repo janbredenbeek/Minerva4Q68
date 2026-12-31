@@ -186,12 +186,16 @@ Contributors:
 - Minerva operating system by Laurence Reeves;
 - Keyboard driver: Richard Zidlicky, Jan Bredenbeek
 - Mouse driver: Peter Graf
-- SDHC device driver: Peter Graf, Wolfgang Lenerz, Marcel Kilgus
-- Serial driver: Jan Bredenbeek
+- SDHC device driver: Peter Graf, Wolfgang Lenerz, Marcel Kilgus, Mark Swift
+- Serial driver: Jan Bredenbeek, Steve Jennen
 - HISTORY device: Marcel Kilgus, backported from SMSQ/E by Jan Bredenbeek
 
 Version history:
 ----------------
+- 31 December 2026: v1.83 released
+  - SER driver v1.13 with optimisations by Steve Jennen. Up to 800KB/s throughput on remote SNL drives.
+- 25 December 2026: v1.82 (test version, not on GitHub)
+  - Replaced SDHC driver with new QLSD driver from Mark Swift (https://github.com/execriez/QLSD-driver)
 - 23 August 2026: v1.81 released
   - Fix: Executing commands like NEW, LOAD, and LRUN in DISP_MODE 4 caused display corruption.
   - The MT.DMODE trap can now be used to set or read Q68 display modes. To distinguish from legacy QL modes 4 or 8, D1.L should contain $513638xx ('Q68' << 8 + xx), where xx stands for the Q68 display mode (0 to 7), or $FF to read the display mode. In case of a 'read mode' call, D1.B returns the Q68 display mode in bits 0-7 and bits 8-31 are preserved. Note that Q68 display modes 0 and 1 correspond to QL modes 8 and 4, respectively.
